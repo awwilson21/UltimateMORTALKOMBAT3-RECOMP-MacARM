@@ -26,3 +26,6 @@ dist/MKRecomp/mk_recomp.ini
 *.dll
 *.miss
 /rc_*
+
+.DS_Store
+*.log
