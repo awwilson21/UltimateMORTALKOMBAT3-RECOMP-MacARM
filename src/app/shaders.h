@@ -24,16 +24,12 @@ varying vec2 v_uv;
 
 struct shader_def { const char *name; const char *src; };
 
-// 0 - sharp: nearest-neighbour look without uneven pixels at any scale (sharp bilinear)
+// The only enabled presentation path is unfiltered nearest-neighbour sampling.
 static const char *kSharp = R"GLSL(
 void main()
 {
-	vec2 texel = v_uv * u_src;
-	vec2 scale = max(floor(u_out / u_src), vec2(1.0));
-	vec2 range = 0.5 - 0.5 / scale;
-	vec2 d = fract(texel) - 0.5;
-	vec2 f = (d - clamp(d, -range, range)) * scale + 0.5;
-	gl_FragColor = vec4(texture2D(u_tex, (floor(texel) + f) / u_src).rgb, 1.0);
+	vec2 texel = floor(v_uv * u_src) + 0.5;
+	gl_FragColor = vec4(texture2D(u_tex, texel / u_src).rgb, 1.0);
 }
 )GLSL";
 
@@ -149,4 +145,4 @@ static const shader_def kShaders[] = {
 	{ "CRT", kCRT },
 	{ "CRT curvo", kCRT },
 };
-static constexpr int kNumShaders = 5;
+static constexpr int kNumShaders = 1;

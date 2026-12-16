@@ -22,9 +22,9 @@ enum
 {
 	R_RESUME, R_RESET, R_SHOT, R_TEST, R_LAUNCHER, R_QUIT,
 	R_CHEAT,
-	R_SHADER, R_SCAN, R_ASPECT, R_INTEGER, R_FULL, R_VOLUME,
-	R_PLAYER, R_BIND, R_HK_MENU, R_HK_SHADER, R_RESET_KEYS,
-	R_FREE, R_BLOOD, R_VIOLENCE, R_LOWBLOWS, R_ATTRACT, R_COUNTRY,
+	R_ASPECT, R_INTEGER, R_SUPER, R_METAL, R_FULL, R_VOLUME,
+	R_PLAYER, R_BIND, R_HK_MENU, R_RESET_KEYS,
+	R_DIP_GAME, R_OPEN_DIPS, R_FREE, R_BLOOD, R_VIOLENCE, R_LOWBLOWS, R_ATTRACT, R_COUNTRY,
 	R_LANG, R_ROMDIR, R_RESCAN, R_RECOMP, R_ABOUT,
 	R_NONE
 };
@@ -50,16 +50,17 @@ static const char *hk_menu_name(int v)
 	static const char *n[HKM_COUNT] = { "Back + Start", "Guide", "L3 + R3" };
 	return n[std::clamp(v, 0, HKM_COUNT - 1)];
 }
-static const char *hk_shader_name(int v)
-{
-	static const char *es[HKS_COUNT] = { "Ninguno", "R3 (clic stick dcho.)", "L3 (clic stick izq.)", "Back + RB", "Back + LB" };
-	static const char *en[HKS_COUNT] = { "None", "R3 (right stick click)", "L3 (left stick click)", "Back + RB", "Back + LB" };
-	return (g_lang_en ? en : es)[std::clamp(v, 0, HKS_COUNT - 1)];
-}
 static const char *country_name(int c)
 {
 	static const char *es[3] = { "EE. UU.", "Francia", "Alemania" }, *en[3] = { "USA", "France", "Germany" };
 	return (g_lang_en ? en : es)[std::clamp(c, 0, 2)];
+}
+static const char *supersampling_name(int v)
+{
+	static const char *es[3] = { "4K", "2x salida", "4x salida" };
+	static const char *en[3] = { "4K", "2x output", "4x output" };
+	int i = v <= 1 ? 0 : v == 2 ? 1 : 2;
+	return (g_lang_en ? en : es)[i];
 }
 
 // ---------------------------------------------------------------------------
@@ -162,12 +163,13 @@ std::vector<app::row> app::page_rows(int page)
 			break;
 		}
 		case P_VIDEO:
-			add(R_SHADER, K_CHOICE, tr("Filtro de imagen", "Picture filter"),
-			    tr("Nitido, suavizado, scanlines o CRT (tambien F4 o el atajo del mando).", "Sharp, smooth, scanlines or CRT (also F4 or the pad shortcut)."), shader_name(m_cfg.shader));
-			r.push_back(row{ R_SCAN, K_SLIDER, tr("Intensidad de las scanlines", "Scanline strength"), std::to_string(int(m_cfg.scan_strength * 100 + 0.5f)) + "%",
-			                 tr("Solo con el filtro Scanlines.", "Scanlines filter only."), false, m_cfg.scan_strength });
+			add(R_NONE, K_INFO, tr("Reconstruccion de bordes Scale2x 4x; renderizado interno 4K.", "4x Scale2x edge reconstruction; 4K internal rendering."), "");
 			add(R_ASPECT, K_CHOICE, tr("Forma de la imagen", "Picture shape"), tr("4:3 como el monitor original, o estirada a panoramico (F7).", "4:3 like the original monitor, or stretched to widescreen (F7)."), aspect_name(m_cfg.aspect));
 			add(R_INTEGER, K_TOGGLE, tr("Escalado entero", "Integer scaling"), tr("Pixeles todos iguales (bandas a los lados); si no, llena la pantalla (F5).", "Every pixel the same size (bars at the sides); otherwise fills the screen (F5)."), "", m_cfg.integer_scale);
+			add(R_SUPER, K_CHOICE, tr("Supermuestreo", "Supersampling"), tr("Resolucion interna minima 4K; 2x/4x renderiza al doble o cuadruple de la salida actual antes de reducir a la ventana o pantalla completa.", "Minimum 4K internal resolution; 2x/4x renders at twice or four times the current output size before resolving to the window or fullscreen."), supersampling_name(m_cfg.supersampling));
+#ifdef __APPLE__
+			add(R_METAL, K_TOGGLE, "Apple Metal", tr("Usa el renderizador Metal acelerado por GPU. Requiere reiniciar la aplicacion.", "Use the GPU accelerated Metal renderer. Restart the application to apply."), "", m_cfg.use_metal);
+#endif
 			add(R_FULL, K_TOGGLE, tr("Pantalla completa", "Fullscreen"), tr("Tambien con F11 o Alt+Intro.", "Also with F11 or Alt+Enter."), "", m_cfg.fullscreen);
 			r.push_back(row{ R_VOLUME, K_SLIDER, tr("Volumen", "Volume"), std::to_string(int(m_cfg.volume * 100 + 0.5f)) + "%", tr("Tambien con - y +.", "Also with - and +."), false, m_cfg.volume });
 			break;
@@ -191,15 +193,19 @@ std::vector<app::row> app::page_rows(int page)
 			}
 			add(R_HK_MENU, K_CHOICE, tr("Atajo del mando: menu", "Pad shortcut: menu"), tr("Abre este menu durante la partida (Steam usa el boton Guide).",
 			    "Opens this menu while playing (Steam takes the Guide button)."), hk_menu_name(m_cfg.hk_menu));
-			add(R_HK_SHADER, K_CHOICE, tr("Atajo del mando: filtro", "Pad shortcut: filter"), tr("Cambia el filtro de imagen durante la partida. En Steam Deck puedes asignar L4/R4 a L3/R3 en Steam Input.",
-			    "Changes the picture filter while playing. On the Steam Deck you can map L4/R4 to L3/R3 in Steam Input."), hk_shader_name(m_cfg.hk_shader));
 			add(R_RESET_KEYS, K_ACTION, tr("Restablecer los controles", "Reset the controls"), tr("Teclas y mando como al principio.", "Keys and pad as they came."));
 			break;
 		}
 		case P_MACHINE:
 		{
+			if (!m_menu_open)
+			{
+				int game = std::clamp(m_dip_game, 0, int(game_list().size()) - 1);
+				add(R_DIP_GAME, K_CHOICE, tr("Juego", "Game"), tr("Elige el juego cuyo menu de servicio quieres abrir.", "Choose which game's service menu to open."), game_list()[size_t(game)].title);
+				add(R_OPEN_DIPS, K_ACTION, tr("Abrir menu DIP SWITCHES del juego", "Open the game's DIP SWITCHES menu"), tr("Arranca el menu de servicio original del juego. Sal del juego para guardar la memoria.", "Starts the game's original service menu. Exit the game to save its memory."));
+			}
 			std::string h = m_menu_open ? tr("Se aplica al instante; algunos juegos lo leen al reiniciar.", "Applies at once; some games read it at reset.")
-			                            : tr("Interruptores DIP de la placa; se aplican al empezar el juego.", "The board's DIP switches; applied when the game starts.");
+			                            : tr("Ajustes DIP del juego; se guardan junto a la memoria de este juego.", "Game DIP settings; saved with this game's memory.");
 			add(R_FREE, K_TOGGLE, tr("Juego libre", "Free play"), tr("Sin monedas: Start empieza la partida. ", "No coins: Start begins a game. ") + h, "", m_cfg.dips.free_play);
 			add(R_BLOOD, K_TOGGLE, tr("Sangre", "Blood"), h, "", m_cfg.dips.blood);
 			add(R_VIOLENCE, K_TOGGLE, tr("Violencia (fatalities)", "Violence (fatalities)"), h, "", m_cfg.dips.violence);
@@ -236,15 +242,15 @@ void app::row_change(const row &r, int d)
 	int fwd = d ? d : 1;
 	switch (r.id)
 	{
-		case R_SHADER: m_cfg.shader = (m_cfg.shader + fwd + kNumShaders) % kNumShaders; break;
-		case R_SCAN: m_cfg.scan_strength = std::clamp(m_cfg.scan_strength + 0.1f * fwd, 0.0f, 1.0f); if (!d && m_cfg.scan_strength >= 0.99f) m_cfg.scan_strength = 0; break;
 		case R_ASPECT: m_cfg.aspect = (m_cfg.aspect + fwd + 4) % 4; break;
 		case R_INTEGER: m_cfg.integer_scale = d ? d > 0 : !m_cfg.integer_scale; break;
+		case R_SUPER: { static const int levels[] = { 1, 2, 4 }; int i = m_cfg.supersampling == 1 ? 0 : m_cfg.supersampling == 2 ? 1 : 2; m_cfg.supersampling = levels[(i + (d ? d : 1) + 3) % 3]; break; }
+		case R_METAL: m_cfg.use_metal = d ? d > 0 : !m_cfg.use_metal; message(tr("Metal se aplicara al reiniciar", "Metal will apply after restart"), 2500); break;
 		case R_FULL: m_cfg.fullscreen = d ? d > 0 : !m_cfg.fullscreen; apply_fullscreen(); break;
 		case R_VOLUME: m_cfg.volume = std::clamp(m_cfg.volume + 0.1f * fwd, 0.0f, 1.0f); if (!d && m_cfg.volume >= 0.99f) m_cfg.volume = 0; break;
 		case R_PLAYER: m_ctrl_player = (m_ctrl_player + fwd + 2) % 2; break;
+		case R_DIP_GAME: m_dip_game = (m_dip_game + fwd + int(game_list().size())) % int(game_list().size()); load_game_dips(m_dip_game); break;
 		case R_HK_MENU: m_cfg.hk_menu = (m_cfg.hk_menu + fwd + HKM_COUNT) % HKM_COUNT; break;
-		case R_HK_SHADER: m_cfg.hk_shader = (m_cfg.hk_shader + fwd + HKS_COUNT) % HKS_COUNT; break;
 		case R_TEST: m_test = d ? d > 0 : !m_test; break;
 		case R_FREE: case R_BLOOD: case R_VIOLENCE: case R_LOWBLOWS: case R_ATTRACT: case R_COUNTRY:
 		{
@@ -253,6 +259,8 @@ void app::row_change(const row &r, int d)
 			if (b) *b = d ? d > 0 : !*b;
 			else s.country = (s.country + fwd + 3) % 3;
 			if (m_mach && !m_net_game) m_mach->set_dips(s);
+			if (m_net_game) break;
+			save_game_dips(m_cur_game >= 0 ? m_cur_game : m_dip_game);
 			break;
 		}
 		case R_LANG: set_language((m_cfg.lang + 1 + fwd + 3) % 3 - 1); break;
@@ -290,6 +298,13 @@ void app::row_activate(const row &r)
 		case R_ROMDIR: m_edit_field = 2; m_edit = m_cfg.rom_dir; SDL_StartTextInput(); break;
 		case R_RESCAN: refresh_availability(); message(tr("ROMs buscadas de nuevo", "ROMs searched again"), 1800); break;
 		case R_ABOUT: m_screen = screen::about; break;
+		case R_OPEN_DIPS:
+			if (!m_menu_open && start_game(std::clamp(m_dip_game, 0, int(game_list().size()) - 1)))
+			{
+				m_test = true;
+				message(tr("Menu DIP SWITCHES del juego", "Game DIP SWITCHES menu"), 2500);
+			}
+			break;
 		case R_CHEAT: row_change(r, 0); break;
 		default: if (r.kind != K_ACTION && r.kind != K_INFO) row_change(r, 0); break;
 	}
@@ -359,12 +374,118 @@ void app::ui_key(int k)
 	}
 }
 
+void app::ui_mouse_move(int x, int y)
+{
+	if (!m_ui.w || !m_ui.h) return;
+	float S = m_ui.S;
+	if (m_screen == screen::game && !m_menu_open) return;
+	if (m_screen == screen::launcher)
+	{
+		int ng = int(game_list().size());
+		float x0 = 64 * S, W = float(m_ui.w);
+		bool card = W >= 1040 * S;
+		float listw = card ? std::min(640 * S, W - 520 * S) : W - 2 * x0;
+		float x1 = x0 + listw;
+		float y0 = 222 * S;
+		if (x >= x0 - 22 * S && x <= x1 && y >= y0 - 4 * S && y < y0 + ng * 62 * S)
+			m_sel = std::clamp(int((y - y0 + 4 * S) / (62 * S)), 0, ng - 1);
+		else
+		{
+			float first = y0 + ng * 62 * S + 8 * S;
+			if (x >= x0 - 22 * S && x <= x0 + 390 * S && y >= first && y < first + 4 * 38 * S)
+				m_sel = ng + std::clamp(int((y - first) / (38 * S)), 0, 3);
+		}
+	}
+	else if (m_screen == screen::settings || (m_screen == screen::game && m_menu_open))
+	{
+		auto pages = page_list();
+		float pw = std::min(float(m_ui.w) - 80 * S, 1120 * S), px = (m_ui.w - pw) / 2, py = 36 * S;
+		float tx = px + 34 * S, ty = py + 84 * S;
+		for (int i = 0; i < int(pages.size()); i++)
+		{
+			float w = m_ui.text_w(F_HEAD, 24 * S, page_name(pages[size_t(i)]), 1 * S) + 34 * S;
+			if (x >= tx && x <= tx + w && y >= ty && y <= ty + 44 * S) { m_page = i; m_row = 0; m_scroll = 0; return; }
+			tx += w + 8 * S;
+		}
+		auto rows = page_rows(pages[size_t(std::clamp(m_page, 0, int(pages.size()) - 1))]);
+		float ry0 = ty + 58 * S, rh = 47 * S;
+		int vis = std::max(1, int((py + 610 * S - 86 * S - ry0) / rh));
+		int idx = m_scroll + int((y - ry0) / rh);
+		if (y >= ry0 && idx >= m_scroll && idx < std::min(int(rows.size()), m_scroll + vis) && rows[size_t(idx)].kind != K_INFO) m_row = idx;
+	}
+	else if (m_screen == screen::net && !m_net.active())
+	{
+		float pw = std::min(float(m_ui.w) - 80 * S, 1000 * S), px = (m_ui.w - pw) / 2, py = 36 * S;
+		float y0 = py + 96 * S;
+		if (x >= px + 24 * S && x <= px + pw - 24 * S && y >= y0 && y < y0 + 5 * 50 * S) m_net_row = std::clamp(int((y - y0) / (50 * S)), 0, 4);
+	}
+}
+
+void app::ui_mouse_click(int x, int y)
+{
+	ui_mouse_move(x, y);
+	float S = m_ui.S;
+	if (m_screen == screen::game && !m_menu_open) return;
+	if (m_screen == screen::launcher)
+	{
+		int ng = int(game_list().size());
+		float first = 222 * S + ng * 62 * S + 8 * S;
+		bool on_games = x >= 42 * S && x <= m_ui.w - 42 * S && y >= 218 * S && y < 222 * S + ng * 62 * S;
+		bool on_actions = x >= 42 * S && x <= 64 * S + 390 * S && y >= first && y < first + 4 * 38 * S;
+		if (!on_games && !on_actions) return;
+		if (m_sel == ng + 3) m_screen = screen::about;
+		else if (m_sel == ng + 2) m_quit = true;
+		else ui_key(UK_OK);
+		return;
+	}
+	if (m_screen == screen::settings || (m_screen == screen::game && m_menu_open))
+	{
+		auto pages = page_list();
+		int page = pages[size_t(std::clamp(m_page, 0, int(pages.size()) - 1))];
+		float pw = std::min(float(m_ui.w) - 80 * S, 1120 * S), px = (m_ui.w - pw) / 2, py = 36 * S, ty = 120 * S;
+		if (y >= ty && y <= ty + 44 * S) return;
+		auto rows = page_rows(page);
+		float ry0 = ty + 58 * S;
+		float rh = 47 * S;
+		int vis = std::max(1, int((py + 610 * S - 86 * S - ry0) / rh));
+		if (y < ry0 || y >= ry0 + vis * rh || x < px + 34 * S || x > px + pw - 34 * S) return;
+		if (m_row < 0 || m_row >= int(rows.size())) return;
+		const row &r = rows[size_t(m_row)];
+		if (r.kind == K_CHOICE && r.id != R_ROMDIR)
+		{
+			ui_key(x < px + pw * 0.55f ? UK_LEFT : UK_RIGHT);
+		}
+		else if (r.kind == K_SLIDER)
+		{
+			float rx1 = px + pw - 34 * S, w = 280 * S, x0 = rx1 - 90 * S - w;
+			float f = std::clamp((x - x0) / w, 0.0f, 1.0f);
+			if (r.id == R_VOLUME) m_cfg.volume = f;
+		}
+		else ui_key(UK_OK);
+		return;
+	}
+	if (m_screen == screen::net)
+	{
+		if (m_net.active())
+		{
+			if (y >= 100 * S && y <= m_ui.h - 70 * S) ui_key(UK_OK);
+		}
+		else
+		{
+			float pw = std::min(float(m_ui.w) - 80 * S, 1000 * S), px = (m_ui.w - pw) / 2, py = 36 * S;
+			if (x >= px + 24 * S && x <= px + pw - 24 * S && y >= py + 96 * S && y < py + 96 * S + 5 * 50 * S) ui_key(UK_OK);
+		}
+		return;
+	}
+	if (m_screen == screen::about) ui_key(UK_BACK);
+}
+
 void app::launcher_key(int k)
 {
 	int ng = int(game_list().size()), n = ng + 4;      // games + online, settings, about, quit
 	if (k == UK_UP) m_sel = (m_sel + n - 1) % n;
 	if (k == UK_DOWN) m_sel = (m_sel + 1) % n;
-	if (k == UK_BACK) { if (m_sel == n - 1) m_quit = true; else m_sel = n - 1; }
+	if (k == UK_BACK) { if (m_sel == ng + 2) m_quit = true; else m_sel = ng + 2; }
 	if (k == UK_NET || (k == UK_OK && m_sel == ng))
 	{
 		m_screen = screen::net;
@@ -379,8 +500,8 @@ void app::launcher_key(int k)
 		else message(m_why[size_t(m_sel)], 6000);
 	}
 	else if (m_sel == ng + 1) { m_screen = screen::settings; m_page = 0; m_row = 0; m_scroll = 0; }
-	else if (m_sel == ng + 2) m_screen = screen::about;
-	else m_quit = true;
+	else if (m_sel == ng + 2) m_quit = true;
+	else m_screen = screen::about;
 }
 
 void app::pages_key(int k)
@@ -606,7 +727,7 @@ void app::draw_launcher(ui_canvas &c)
 		}
 	}
 	y += 8 * S;
-	const char *items[4] = { tr("Juego en red", "Online game"), tr("Ajustes", "Settings"), tr("Acerca de", "About"), tr("Salir", "Quit") };
+	const char *items[4] = { tr("Juego en red", "Online game"), tr("Ajustes", "Settings"), tr("Salir", "Quit"), tr("Acerca de", "About") };
 	for (int i = 0; i < 4; i++, y += 38 * S)
 	{
 		bool s = m_sel == ng + i;
@@ -628,7 +749,7 @@ void app::draw_launcher(ui_canvas &c)
 			{ tr("Codigo", "Code"), gsel ? (m_has_rc[size_t(gi)] ? tr("recompilado (C++)", "recompiled (C++)") : tr("interprete", "interpreter"))
 			                             : std::to_string(rc) + tr(" recompilados", " recompiled"), gsel ? bool(m_has_rc[size_t(gi)]) : rc > 0 },
 			{ tr("Mando", "Gamepad"), m_pads.empty() ? tr("no conectado", "not connected") : SDL_GameControllerName(m_pads[0]) ? SDL_GameControllerName(m_pads[0]) : "?", !m_pads.empty() },
-			{ tr("Video", "Video"), std::string(m_gl.ok() ? "OpenGL  ·  " : "SDL  ·  ") + shader_name(m_cfg.shader), m_gl.ok() },
+			{ tr("Video", "Video"), m_gl.ok() ? std::string("OpenGL  ·  ") + shader_name(m_cfg.shader) : m_cfg.use_metal ? "Metal  ·  GPU scaling" : std::string("SDL  ·  ") + shader_name(m_cfg.shader), m_gl.ok() || m_cfg.use_metal },
 			{ tr("Version", "Version"), app_version(), true },
 		};
 		float ly = py + 66 * S;
@@ -864,6 +985,7 @@ void app::draw_about(ui_canvas &c)
 	line("github.com/PocketLucho/MORTALKOMBAT-RECOMP", kDim);
 	line(tr("Si quieres apoyarme ve a https://buymeacoffee.com/pocket_lucho", "If you want to support me, go to https://buymeacoffee.com/pocket_lucho"), kGold);
 	line(tr("Mortal Kombat (c) Midway / Warner Bros. Proyecto de aficionados sin animo de lucro.", "Mortal Kombat (c) Midway / Warner Bros. Non-profit fan project."), kDim);
+	line("Apple Silicon Port by awwilson21", kGold);
 	draw_footer(c, false);
 }
 
@@ -890,8 +1012,8 @@ void app::ui_draw(ui_canvas &c)
 	if (m_gl.ok()) SDL_GL_GetDrawableSize(m_win, &ww, &wh);
 	else if (m_ren) SDL_GetRendererOutputSize(m_ren, &ww, &wh);
 	ww = std::max(ww, 320); wh = std::max(wh, 240);
-	// at most 900 lines: drawn in software every frame
-	int h = std::min(wh, 900), w = int(int64_t(ww) * h / wh);
+	int w, h;
+	internal_render_size(ww, wh, 1, w, h);
 	c.begin(w, h);
 	if (m_screen == screen::game && !m_menu_open) draw_game_overlay(c, m_net, m_net_game);
 	else if (m_screen == screen::about) draw_about(c);

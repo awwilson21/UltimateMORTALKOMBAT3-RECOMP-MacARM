@@ -112,10 +112,8 @@ static int pad_input_from_name(const std::string &n)
 
 const char *shader_name(int i)
 {
-	static const char *es[] = { "Nitido (pixel perfect)", "Suavizado", "Scanlines", "CRT", "CRT curvo" };
-	static const char *en[] = { "Sharp (pixel perfect)", "Smooth", "Scanlines", "CRT", "Curved CRT" };
-	i = std::clamp(i, 0, kNumShaders - 1);
-	return g_lang_en ? en[i] : es[i];
+	(void)i;
+	return g_lang_en ? "4x edge reconstruction" : "Reconstruccion de bordes 4x";
 }
 
 // version = build date (YYYY.MM.DD), taken from the compiler
@@ -128,6 +126,27 @@ std::string app_version()
 	char b[32];
 	snprintf(b, sizeof(b), "%04d.%02d.%02d", year, mon, day);
 	return b;
+}
+
+// macOS .app bundles run from <name>.app/Contents/MacOS; the game folder (roms/, recomp/,
+// saves/, mk_recomp.ini) stays next to the bundle so it is easy to see and edit
+static std::string app_base_dir()
+{
+	char *bp = SDL_GetBasePath();
+	std::string base = bp ? bp : ".";
+	SDL_free(bp);
+#ifdef __APPLE__
+	// SDL reports <bundle>.app/Contents/Resources (or .../Contents/MacOS) for a packaged app
+	for (const char *inner : { "/Contents/Resources/", "/Contents/MacOS/" })
+	{
+		std::string suffix = inner;
+		if (base.size() <= suffix.size() || base.compare(base.size() - suffix.size(), suffix.size(), suffix) != 0) continue;
+		std::string bundle = base.substr(0, base.size() - suffix.size());   // .../MKRecomp.app
+		size_t slash = bundle.find_last_of('/');
+		if (slash != std::string::npos && slash > 0) return bundle.substr(0, slash + 1);
+	}
+#endif
+	return base;
 }
 
 static std::string trim(std::string s)
@@ -144,9 +163,10 @@ static void save_config(const std::string &path, config &c)
 	  << (c.lang == 1 ? "en" : c.lang == 0 ? "es" : "auto")
 	  << "\n# extra folder with ROMs (roms/ next to the program is always searched)\nrom_dir=" << c.rom_dir
 	  << "\n\n[video]\nscale=" << c.scale << "\nfullscreen=" << c.fullscreen
-	  << "\n# shader: 0 nitido, 1 suavizado, 2 scanlines, 3 CRT, 4 CRT curvo\nshader=" << c.shader
+	  << "\n# filters disabled: nearest-neighbour pixel output\nshader=0"
 	  << "\n# aspect: 0 = 4:3 original, 1 = 16:9, 2 = 16:10, 3 = llenar ventana\naspect=" << c.aspect << "\ninteger_scale=" << c.integer_scale
-	  << "\nscanline_strength=" << c.scan_strength << "\n# opengl=0 usa el renderizador SDL basico (sin shaders)\nopengl=" << c.use_opengl
+	  << "\nsupersampling=" << c.supersampling
+	  << "\nscanline_strength=" << c.scan_strength << "\n# opengl=0 usa el renderizador SDL basico (sin shaders)\nopengl=" << c.use_opengl << "\nmetal=" << c.use_metal
 	  << "\n\n[audio]\nvolume=" << c.volume
 	  << "\n\n[red]\nport=" << c.net_port << "\ninput_delay=" << c.net_delay << "\nlast_host=" << c.net_host
 	  << "\n\n[dips]\nfree_play=" << c.dips.free_play << "\n# country: 0 USA, 1 French, 2 German\ncountry=" << c.dips.country
@@ -157,8 +177,8 @@ static void save_config(const std::string &path, config &c)
 	f << "\n[pad]\n# shared by every pad: SDL button names (A B X Y LB RB LT RT Back Start L3 R3 Guide...) or numbers\n";
 	for (int i = 0; i < ACT_COUNT; i++)
 		f << "pad_" << kActKeys[i] << "=" << c.pad[i][0] << "," << c.pad[i][1] << "\n";
-	f << "# menu: 0 Back+Start, 1 Guide, 2 L3+R3   shader: 0 none, 1 R3, 2 L3, 3 Back+RB, 4 Back+LB\nhotkey_menu=" << c.hk_menu
-	  << "\nhotkey_shader=" << c.hk_shader << "\n\n[keys]\n# nombres de tecla SDL (https://wiki.libsdl.org/SDL2/SDL_Scancode)\n";
+	f << "# menu: 0 Back+Start, 1 Guide, 2 L3+R3\nhotkey_menu=" << c.hk_menu
+	  << "\n\n[keys]\n# nombres de tecla SDL (https://wiki.libsdl.org/SDL2/SDL_Scancode)\n";
 	for (int p = 0; p < 4; p++)
 		for (int i = 0; i < ACT_COUNT; i++)
 			f << "p" << (p + 1) << "_" << kActKeys[i] << "=" << SDL_GetScancodeName(c.keys[p][i]) << "\n";
@@ -181,11 +201,13 @@ static void load_config(const std::string &path, config &c)
 		else if (k == "rom_dir") c.rom_dir = v;
 		else if (k == "scale") c.scale = std::clamp(iv, 1, 8);
 		else if (k == "fullscreen") c.fullscreen = iv != 0;
-		else if (k == "shader") c.shader = std::clamp(iv, 0, kNumShaders - 1);
+		else if (k == "shader") c.shader = 0;
 		else if (k == "aspect") c.aspect = std::clamp(iv, 0, 3);
 		else if (k == "integer_scale") c.integer_scale = iv != 0;
+		else if (k == "supersampling") c.supersampling = iv <= 1 ? 1 : iv <= 2 ? 2 : 4;
 		else if (k == "scanline_strength") c.scan_strength = std::clamp(float(atof(v.c_str())), 0.0f, 1.0f);
 		else if (k == "opengl") c.use_opengl = iv != 0;
+		else if (k == "metal") c.use_metal = iv != 0;
 		else if (k == "port") c.net_port = std::clamp(iv, 1024, 65535);
 		else if (k == "input_delay") c.net_delay = std::clamp(iv, 1, 10);
 		else if (k == "last_host") c.net_host = v;
@@ -197,7 +219,6 @@ static void load_config(const std::string &path, config &c)
 		else if (k == "attract_sound") c.dips.attract_sound = iv != 0;
 		else if (k == "country") c.dips.country = std::clamp(iv, 0, 2);
 		else if (k == "hotkey_menu") c.hk_menu = std::clamp(iv, 0, HKM_COUNT - 1);
-		else if (k == "hotkey_shader") c.hk_shader = std::clamp(iv, 0, HKS_COUNT - 1);
 		else if (k.rfind("cheats_", 0) == 0) c.cheats[k.substr(7)] = v;
 		else if (k.rfind("pad_", 0) == 0)
 		{
@@ -221,6 +242,39 @@ static void load_config(const std::string &path, config &c)
 				}
 		}
 	}
+}
+
+// Store DIP choices in a small trailer on the game's NVRAM file. Existing raw NVRAM
+// files remain readable; the board receives only its native memory bytes.
+static constexpr u8 kDipTrailerMagic[] = { 'M', 'K', 'D', 'I', 'P', '0', '1', 0 };
+
+static bool extract_saved_dips(std::vector<u8> &memory, dip_settings &dips)
+{
+	constexpr size_t trailer_size = sizeof(kDipTrailerMagic) + 2;
+	if (memory.size() < trailer_size) return false;
+	size_t at = memory.size() - trailer_size;
+	if (std::memcmp(memory.data() + at, kDipTrailerMagic, sizeof(kDipTrailerMagic)) != 0) return false;
+	u8 flags = memory[at + sizeof(kDipTrailerMagic)];
+	dips.free_play = flags & (1 << 0);
+	dips.blood = flags & (1 << 1);
+	dips.violence = flags & (1 << 2);
+	dips.low_blows = flags & (1 << 3);
+	dips.attract_sound = flags & (1 << 4);
+	dips.powerup_test = flags & (1 << 5);
+	dips.test_switch = flags & (1 << 6);
+	dips.country = std::clamp<int>(memory[at + sizeof(kDipTrailerMagic) + 1], 0, 2);
+	memory.resize(at);
+	return true;
+}
+
+static void append_saved_dips(std::vector<u8> &memory, const dip_settings &dips)
+{
+	u8 flags = (dips.free_play ? 1 << 0 : 0) | (dips.blood ? 1 << 1 : 0) | (dips.violence ? 1 << 2 : 0) |
+	           (dips.low_blows ? 1 << 3 : 0) | (dips.attract_sound ? 1 << 4 : 0) |
+	           (dips.powerup_test ? 1 << 5 : 0) | (dips.test_switch ? 1 << 6 : 0);
+	memory.insert(memory.end(), std::begin(kDipTrailerMagic), std::end(kDipTrailerMagic));
+	memory.push_back(flags);
+	memory.push_back(u8(std::clamp(dips.country, 0, 2)));
 }
 
 // ---------------------------------------------------------------------------
@@ -271,6 +325,28 @@ void app::save_recomp_misses(const game_info &g)
 	write_whole_file(path, std::vector<u8>(txt.begin(), txt.end()));
 }
 
+void app::load_game_dips(int game_index)
+{
+	if (game_index < 0 || size_t(game_index) >= game_list().size()) return;
+	std::vector<u8> memory;
+	dip_settings saved;
+	if (read_whole_file(nv_path(game_list()[size_t(game_index)]), memory) && extract_saved_dips(memory, saved)) m_cfg.dips = saved;
+	else m_cfg.dips = dip_settings();
+}
+
+void app::save_game_dips(int game_index)
+{
+	if (game_index < 0 || size_t(game_index) >= game_list().size()) return;
+	std::vector<u8> memory;
+	std::string path = nv_path(game_list()[size_t(game_index)]);
+	if (m_mach && m_cur_game == game_index) memory = m_mach->nvram();
+	else read_whole_file(path, memory);
+	dip_settings ignored;
+	extract_saved_dips(memory, ignored);
+	append_saved_dips(memory, m_cfg.dips);
+	write_whole_file(path, memory);
+}
+
 // ---------------------------------------------------------------------------
 void app::refresh_availability()
 {
@@ -309,16 +385,34 @@ void app::apply_fullscreen()
 	SDL_SetWindowFullscreen(m_win, m_cfg.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
 }
 
-void app::next_shader(int d)
-{
-	m_cfg.shader = (m_cfg.shader + d + kNumShaders) % kNumShaders;
-	message(std::string("Video: ") + shader_name(m_cfg.shader) + (m_gl.ok() ? "" : tr(" (sin OpenGL: aproximado)", " (no OpenGL: approximate)")), 1800);
-}
-
 void app::open_window()
 {
 	int w = 400 * m_cfg.scale, h = 300 * m_cfg.scale;
 	Uint32 fs = m_cfg.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0;
+#ifdef __APPLE__
+	if (m_cfg.use_metal)
+	{
+		m_win = SDL_CreateWindow("Mortal Kombat Recomp", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h,
+			SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | fs);
+		if (m_win)
+		{
+			SDL_SetHint(SDL_HINT_RENDER_DRIVER, "metal");
+			m_ren = SDL_CreateRenderer(m_win, -1, SDL_RENDERER_ACCELERATED);
+			if (m_ren)
+			{
+				int ow = 1, oh = 1, rw = 1, rh = 1;
+				SDL_GetRendererOutputSize(m_ren, &ow, &oh);
+				internal_render_size(ow, oh, m_cfg.supersampling, rw, rh);
+				if ((rw == ow && rh == oh) || SDL_RenderTargetSupported(m_ren)) return;
+			}
+			SDL_Log("Metal renderer unavailable: %s", SDL_GetError());
+			if (m_ren) { SDL_DestroyRenderer(m_ren); m_ren = nullptr; }
+			SDL_DestroyWindow(m_win);
+			m_win = nullptr;
+			m_cfg.use_metal = false;
+		}
+	}
+#endif
 	if (m_cfg.use_opengl)
 	{
 		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
@@ -327,7 +421,15 @@ void app::open_window()
 		m_win = SDL_CreateWindow("Mortal Kombat Recomp", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h,
 			SDL_WINDOW_RESIZABLE | SDL_WINDOW_OPENGL | SDL_WINDOW_ALLOW_HIGHDPI | fs);
 		std::string err;
-		if (m_win && m_gl.init(m_win, err)) return;
+		if (m_win && m_gl.init(m_win, err))
+		{
+			int ow = 1, oh = 1, rw = 1, rh = 1;
+			SDL_GL_GetDrawableSize(m_win, &ow, &oh);
+			internal_render_size(ow, oh, m_cfg.supersampling, rw, rh);
+			if ((rw == ow && rh == oh) || m_gl.supports_render_target()) return;
+			m_gl.shutdown();
+			err = "OpenGL framebuffer support is required for 4K rendering";
+		}
 		if (m_win) SDL_DestroyWindow(m_win);
 		m_win = nullptr;
 		message(tr("OpenGL no disponible: sin shaders (", "OpenGL not available: no shaders (") + err.substr(0, 60) + ")", 8000);
@@ -338,20 +440,96 @@ void app::open_window()
 	if (!m_ren) m_ren = SDL_CreateRenderer(m_win, -1, SDL_RENDERER_SOFTWARE);
 }
 
-// the game picture (with the shader) and the menu layer on top; either may be missing
+// Scale2x is a pixel-art-aware reconstruction pass: it keeps flat source colors while
+// refining diagonal sprite and tile edges. Repeating it produces a 4x frame for the GPU.
+static void scale2x_frame(const u32 *src, int w, int h, std::vector<u32> &dst)
+{
+	int out_w = w * 2, out_h = h * 2;
+	dst.resize(size_t(out_w) * out_h);
+	for (int y = 0; y < h; y++)
+	{
+		int top = std::max(0, y - 1), bottom = std::min(h - 1, y + 1);
+		for (int x = 0; x < w; x++)
+		{
+			int left = std::max(0, x - 1), right = std::min(w - 1, x + 1);
+			u32 e = src[size_t(y) * w + x];
+			u32 b = src[size_t(top) * w + x], d = src[size_t(y) * w + left];
+			u32 f = src[size_t(y) * w + right], hpx = src[size_t(bottom) * w + x];
+			u32 e0 = e, e1 = e, e2 = e, e3 = e;
+			if (b != hpx && d != f)
+			{
+				if (d == b) e0 = d;
+				if (b == f) e1 = f;
+				if (d == hpx) e2 = d;
+				if (hpx == f) e3 = f;
+			}
+			size_t p = size_t(y * 2) * out_w + x * 2;
+			dst[p] = e0; dst[p + 1] = e1;
+			dst[p + out_w] = e2; dst[p + out_w + 1] = e3;
+		}
+	}
+}
+
+// the game picture and the menu layer on top; either may be missing
 void app::present(const u32 *px, int w, int h, const ui_canvas *ui)
 {
+	if (px && w > 1 && h > 1)
+	{
+		bool changed = w != m_cached_frame_w || h != m_cached_frame_h || m_cached_frame.size() != size_t(w) * h ||
+		               std::memcmp(m_cached_frame.data(), px, size_t(w) * h * sizeof(u32)) != 0;
+		if (changed)
+		{
+			m_cached_frame.assign(px, px + size_t(w) * h);
+			scale2x_frame(m_cached_frame.data(), w, h, m_upscale_scratch);
+			scale2x_frame(m_upscale_scratch.data(), w * 2, h * 2, m_upscaled_frame);
+			m_cached_frame_w = w; m_cached_frame_h = h;
+		}
+		px = m_upscaled_frame.data();
+		w *= 4; h *= 4;
+	}
 	if (m_shot && ui && getenv("MK_SHOT_UI")) save_screenshot(ui->px.data(), ui->w, ui->h);   // tests: the menu layer
 	else if (m_shot && px) save_screenshot(px, w, h);
 	else if (m_shot && ui) save_screenshot(ui->px.data(), ui->w, ui->h);
 	if (m_gl.ok())
 	{
-		m_gl.present(px, w, h, m_cfg.shader, m_cfg.integer_scale, m_cfg.scan_strength, aspect_value(),
-		             ui ? ui->px.data() : nullptr, ui ? ui->w : 0, ui ? ui->h : 0);
+		if (!m_gl.present(px, w, h, 0, m_cfg.integer_scale, m_cfg.scan_strength, aspect_value(), m_cfg.supersampling,
+		                  ui ? ui->px.data() : nullptr, ui ? ui->w : 0, ui ? ui->h : 0))
+		{
+			SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Mortal Kombat Recomp", "The GPU could not create the required 4K gameplay render target.", m_win);
+			m_quit = true;
+		}
 		return;
 	}
 	int ww, wh;
 	SDL_GetRendererOutputSize(m_ren, &ww, &wh);
+	int rw, rh;
+	internal_render_size(ww, wh, m_cfg.supersampling, rw, rh);
+	bool target = rw != ww || rh != wh;
+	if (target && !SDL_RenderTargetSupported(m_ren))
+	{
+		SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Mortal Kombat Recomp", "The selected renderer cannot create the required 4K gameplay render target.", m_win);
+		m_quit = true;
+		return;
+	}
+	if (target)
+	{
+		if (!m_suptex || m_supw != rw || m_suph != rh)
+		{
+			if (m_suptex) SDL_DestroyTexture(m_suptex);
+			SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
+			m_suptex = SDL_CreateTexture(m_ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, rw, rh);
+			m_supw = m_suptex ? rw : 0; m_suph = m_suptex ? rh : 0;
+			if (m_suptex) SDL_SetTextureBlendMode(m_suptex, SDL_BLENDMODE_NONE);
+		}
+		target = m_suptex && SDL_SetRenderTarget(m_ren, m_suptex) == 0;
+	}
+	if ((rw != ww || rh != wh) && !target)
+	{
+		SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Mortal Kombat Recomp", "The GPU failed to allocate the required 4K gameplay render target.", m_win);
+		m_quit = true;
+		SDL_SetRenderTarget(m_ren, nullptr);
+		return;
+	}
 	SDL_SetRenderDrawColor(m_ren, 0, 0, 0, 255);
 	SDL_RenderClear(m_ren);
 	if (px)
@@ -366,7 +544,7 @@ void app::present(const u32 *px, int w, int h, const ui_canvas *ui)
 		}
 		SDL_UpdateTexture(m_tex, nullptr, px, w * 4);
 		SDL_Rect dst;
-		output_rect(ww, wh, w, h, m_cfg.integer_scale, aspect_value(), dst.x, dst.y, dst.w, dst.h);
+		output_rect(rw, rh, w, h, m_cfg.integer_scale, aspect_value(), dst.x, dst.y, dst.w, dst.h);
 		SDL_RenderCopy(m_ren, m_tex, nullptr, &dst);
 		if (m_cfg.shader >= 2 && dst.h >= h * 2)
 		{
@@ -393,6 +571,13 @@ void app::present(const u32 *px, int w, int h, const ui_canvas *ui)
 		}
 		SDL_UpdateTexture(m_uitex, nullptr, ui->px.data(), ui->w * 4);
 		SDL_RenderCopy(m_ren, m_uitex, nullptr, nullptr);
+	}
+	if (target)
+	{
+		SDL_SetRenderTarget(m_ren, nullptr);
+		SDL_SetRenderDrawColor(m_ren, 0, 0, 0, 255);
+		SDL_RenderClear(m_ren);
+		SDL_RenderCopy(m_ren, m_suptex, nullptr, nullptr);
 	}
 	SDL_RenderPresent(m_ren);
 }
@@ -444,6 +629,19 @@ void app::poll_events()
 		switch (e.type)
 		{
 			case SDL_QUIT: m_quit = true; break;
+			case SDL_MOUSEMOTION:
+			{
+				int ww = 1, wh = 1; SDL_GetWindowSize(m_win, &ww, &wh);
+				ui_mouse_move(int(int64_t(e.motion.x) * m_ui.w / std::max(1, ww)), int(int64_t(e.motion.y) * m_ui.h / std::max(1, wh)));
+				break;
+			}
+			case SDL_MOUSEBUTTONDOWN:
+				if (e.button.button == SDL_BUTTON_LEFT)
+				{
+					int ww = 1, wh = 1; SDL_GetWindowSize(m_win, &ww, &wh);
+					ui_mouse_click(int(int64_t(e.button.x) * m_ui.w / std::max(1, ww)), int(int64_t(e.button.y) * m_ui.h / std::max(1, wh)));
+				}
+				break;
 			case SDL_CONTROLLERDEVICEADDED:
 				if (SDL_GameController *c = SDL_GameControllerOpen(e.cdevice.which)) m_pads.push_back(c);
 				break;
@@ -475,18 +673,12 @@ void app::poll_events()
 				                  (m_cfg.hk_menu == HKM_GUIDE && b == SDL_CONTROLLER_BUTTON_GUIDE) ||
 				                  (m_cfg.hk_menu == HKM_L3_R3 && (b == SDL_CONTROLLER_BUTTON_LEFTSTICK || b == SDL_CONTROLLER_BUTTON_RIGHTSTICK) &&
 				                   held(SDL_CONTROLLER_BUTTON_LEFTSTICK) && held(SDL_CONTROLLER_BUTTON_RIGHTSTICK));
-				bool shader_combo = (m_cfg.hk_shader == HKS_R3 && b == SDL_CONTROLLER_BUTTON_RIGHTSTICK && !held(SDL_CONTROLLER_BUTTON_LEFTSTICK)) ||
-				                    (m_cfg.hk_shader == HKS_L3 && b == SDL_CONTROLLER_BUTTON_LEFTSTICK && !held(SDL_CONTROLLER_BUTTON_RIGHTSTICK)) ||
-				                    (m_cfg.hk_shader == HKS_BACK_RB && b == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER && held(SDL_CONTROLLER_BUTTON_BACK)) ||
-				                    (m_cfg.hk_shader == HKS_BACK_LB && b == SDL_CONTROLLER_BUTTON_LEFTSHOULDER && held(SDL_CONTROLLER_BUTTON_BACK));
 				if (in_game)
 				{
 					if (menu_combo) open_pause_menu();
-					else if (shader_combo) next_shader(1);
 					break;
 				}
 				if (menu_combo && m_screen == screen::game) { close_menu(); break; }
-				if (shader_combo && m_screen == screen::game) { next_shader(1); break; }
 				// menu navigation
 				switch (b)
 				{
@@ -528,7 +720,6 @@ void app::poll_events()
 				}
 				if (k == SDLK_F11 || (k == SDLK_RETURN && alt)) { m_cfg.fullscreen = !m_cfg.fullscreen; apply_fullscreen(); break; }
 				if (k == SDLK_F12 || k == SDLK_PRINTSCREEN) { m_shot = true; break; }
-				if (k == SDLK_F4) { next_shader((e.key.keysym.mod & KMOD_SHIFT) ? -1 : 1); break; }
 				if (k == SDLK_F5) { m_cfg.integer_scale = !m_cfg.integer_scale; message(m_cfg.integer_scale ? tr("Escalado entero: SI", "Integer scaling: ON") : tr("Escalado entero: NO", "Integer scaling: OFF")); break; }
 				if (k == SDLK_F7) { m_cfg.aspect = (m_cfg.aspect + 1) % 4; message(tr("Aspecto cambiado (menu > Video)", "Aspect changed (menu > Video)"), 1500); break; }
 				if (k == SDLK_MINUS || k == SDLK_KP_MINUS) { m_cfg.volume = std::max(0.0f, m_cfg.volume - 0.1f); message(tr("Volumen ", "Volume ") + std::to_string(int(m_cfg.volume * 100 + 0.5f)) + "%", 1200); break; }
@@ -628,12 +819,18 @@ bool app::start_game(int index, bool net_client)
 	if (!net_client)
 	{
 		std::vector<u8> nv;
-		if (read_whole_file(nv_path(g), nv)) m_mach->set_nvram(nv);
+		if (read_whole_file(nv_path(g), nv))
+		{
+			dip_settings saved;
+			if (extract_saved_dips(nv, saved)) m_cfg.dips = saved;
+			m_mach->set_nvram(nv);
+		}
 		m_mach->set_dips(m_cfg.dips);
 	}
 	m_mach->reset();
 	attach_recomp(g);
 	m_cur_game = index;
+	m_dip_game = index;
 	m_test = false;
 	m_menu_open = false;
 	m_screen = screen::game;
@@ -651,7 +848,11 @@ void app::stop_game()
 	// a netplay client never overwrites its own NVRAM with the host's
 	bool save = !(m_net_game && m_net.role() == netplay::mode::client);
 	if (m_mach && m_cur_game >= 0 && save)
-		write_whole_file(nv_path(game_list()[size_t(m_cur_game)]), m_mach->nvram());
+	{
+		auto memory = m_mach->nvram();
+		append_saved_dips(memory, m_cfg.dips);
+		write_whole_file(nv_path(game_list()[size_t(m_cur_game)]), memory);
+	}
 	if (m_mach && m_cur_game >= 0) save_recomp_misses(game_list()[size_t(m_cur_game)]);
 	m_mach.reset();
 	m_cur_game = -1;
@@ -820,9 +1021,7 @@ int app::run()
 	if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) std::fprintf(stderr, "audio: %s\n", SDL_GetError());
 	std::fprintf(stderr, "Mortal Kombat Recomp %s - video: %s, audio: %s\n", app_version().c_str(), SDL_GetCurrentVideoDriver(),
 	             SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "none");
-	char *bp = SDL_GetBasePath();
-	m_base = bp ? bp : ".";
-	SDL_free(bp);
+	m_base = app_base_dir();
 	m_cfgpath = path_join(m_base, "mk_recomp.ini");
 	load_config(m_cfgpath, m_cfg);
 	set_language(m_cfg.lang);
@@ -841,6 +1040,8 @@ int app::run()
 	refresh_availability();
 	// start on the first available game
 	for (size_t i = 0; i < m_avail.size(); i++) if (m_avail[i]) { m_sel = int(i); break; }
+	m_dip_game = m_sel;
+	load_game_dips(m_dip_game);
 	// --game <id> (e.g. a Steam launch option): straight into that game
 	for (size_t i = 0; i < game_list().size(); i++)
 		if (m_start_game == game_list()[i].id && m_avail[i]) { m_sel = int(i); start_game(int(i)); }
@@ -854,6 +1055,7 @@ int app::run()
 	if (m_audio) SDL_CloseAudioDevice(m_audio);
 	if (m_tex) SDL_DestroyTexture(m_tex);
 	if (m_uitex) SDL_DestroyTexture(m_uitex);
+	if (m_suptex) SDL_DestroyTexture(m_suptex);
 	m_gl.shutdown();
 	if (m_ren) SDL_DestroyRenderer(m_ren);
 	SDL_DestroyWindow(m_win);
@@ -867,18 +1069,21 @@ int main(int argc, char **argv)
 #ifndef _WIN32
 	// started from a file manager or Steam: keep the messages in a log next to the program
 	if (!isatty(2))
-		if (char *bp = SDL_GetBasePath())
-		{
-			std::string log = std::string(bp) + "mk_recomp.log";
-			SDL_free(bp);
-			if (std::freopen(log.c_str(), "w", stderr)) std::setvbuf(stderr, nullptr, _IOLBF, 0);
-		}
+	{
+		std::string log = path_join(app_base_dir(), "mk_recomp.log");
+		if (std::freopen(log.c_str(), "w", stderr)) std::setvbuf(stderr, nullptr, _IOLBF, 0);
+	}
 #endif
 	try
 	{
 		app a;
-		for (int i = 1; i + 1 < argc; i++)
-			if (std::string(argv[i]) == "--game") a.m_start_game = argv[i + 1];
+		a.m_start_game = "umk3";        // double-click goes straight into the game (--game <id>, --launcher for the list)
+		for (int i = 1; i < argc; i++)
+		{
+			std::string arg = argv[i];
+			if (arg == "--launcher") a.m_start_game.clear();
+			else if (arg == "--game" && i + 1 < argc) a.m_start_game = argv[++i];
+		}
 		return a.run();
 	}
 	catch (const std::exception &e)

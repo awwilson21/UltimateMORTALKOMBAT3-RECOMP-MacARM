@@ -10,16 +10,19 @@ public:
 	bool init(SDL_Window *win, std::string &err);   // window must have SDL_WINDOW_OPENGL
 	void shutdown();
 	bool ok() const { return m_ok; }
+	bool supports_render_target() const { return m_framebuffer && m_render_tex; }
 	// draws pixels (ARGB8888, may be null) into the output area; integer = vertical scale is a
 	// whole number; then the UI layer (premultiplied ARGB, window size, may be null) on top
-	void present(const uint32_t *px, int w, int h, int shader, bool integer, float scan_strength, float aspect,
+	bool present(const uint32_t *px, int w, int h, int shader, bool integer, float scan_strength, float aspect, int supersampling,
 	             const uint32_t *ui = nullptr, int uw = 0, int uh = 0);
 private:
 	bool m_ok = false;
 	SDL_Window *m_win = nullptr;
 	SDL_GLContext m_ctx = nullptr;
 	unsigned m_tex = 0, m_uitex = 0, m_ui_prog = 0;
+	unsigned m_render_tex = 0, m_framebuffer = 0;
 	int m_tw = 0, m_th = 0, m_uw = 0, m_uh = 0;
+	int m_render_w = 0, m_render_h = 0;
 	unsigned m_prog[8] = {};
 	int m_nprog = 0;
 };
@@ -27,3 +30,6 @@ private:
 // computes the destination rectangle (shared with the software fallback)
 // aspect: display aspect ratio (4/3 arcade, 16/9 widescreen), 0 = fill the window
 void output_rect(int ww, int wh, int w, int h, bool integer, float aspect, int &x, int &y, int &dw, int &dh);
+
+// 4K landscape target, rotated for portrait outputs and aspect-fitted for other shapes.
+void internal_render_size(int output_w, int output_h, int supersampling, int &render_w, int &render_h);

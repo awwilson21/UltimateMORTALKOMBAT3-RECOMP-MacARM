@@ -3,7 +3,7 @@
 *Castellano: [README.es.md](README.es.md)*
 
 Midway's **Mortal Kombat** arcade saga (MK, MK II, MK3 and UMK3) playable in a single
-Windows / Linux application with a game menu, CRT shaders, widescreen modes and online play.
+Windows / Linux / macOS application with a game menu, configurable rendering, widescreen modes and online play.
 It is built on the same base as [NBA JAM Recomp](https://github.com/PocketLucho/NBA-JAM---Recompiled),
 which already reproduces Midway's two arcade boards (T-Unit and Wolf Unit).
 
@@ -77,16 +77,22 @@ and a **pause menu** while playing (Esc, F1 or the pad shortcut) with tabs:
 
 * **Game**: resume, reset, TEST switch, screenshot, back to the launcher, quit.
 * **Cheats**: see below.
-* **Video**: filter (sharp, smooth, scanlines, CRT, curved CRT), scanline strength, picture
-  shape (4:3, 16:9, 16:10, fill), integer scaling, fullscreen, volume.
+* **Video**: nearest-neighbour pixel output with image filters disabled, a 4K minimum
+  gameplay render target, and optional 2x/4x supersampling relative to the current output
+  size. Supersampled frames are resolved to the current window or fullscreen dimensions.
+  Gameplay frames also receive two Scale2x edge-reconstruction passes. This improves the
+  appearance of pixel edges but does not add detail absent from the original arcade graphics.
+  Picture shape (4:3, 16:9, 16:10, fill), integer scaling, fullscreen and volume are configurable.
 * **Controls**: remap every action to a key (per player) and a pad button (shared by every
-  pad, LT/RT triggers included); pad shortcuts for the **menu** (Back+Start, Guide or L3+R3)
-  and to **change the filter** while playing (R3, L3, Back+RB or Back+LB). On the Steam Deck
-  you can map L4/R4 to L3/R3 in Steam Input.
-* **Machine**: DIP switches (free play, blood, violence, low blows, attract sound, country).
+  pad, LT/RT triggers included); pad shortcuts for the **menu** (Back+Start, Guide or L3+R3).
+  On the Steam Deck you can map L4/R4 to L3/R3 in Steam Input.
+* **Machine**: per-game DIP settings (free play, blood, violence, low blows, attract sound,
+  country) and a shortcut to launch the original game's **DIP SWITCHES** service menu. DIP
+  settings are saved alongside that game's nonvolatile memory.
 * **System**: language, extra ROM folder, search the ROMs again, recompiled games, about.
 
-The menus are drawn at the window's resolution and adapt from 4:3 to 21:9.
+The menus are drawn at the window's resolution and adapt from 4:3 to 21:9. Menu entries can
+also be selected and activated with the mouse.
 
 ## Cheats
 
@@ -114,9 +120,12 @@ block 2 (MK, MK II) or run (MK3, UMK3) / low kick**. Defaults:
 | Pad | d-pad / stick | Y | RB / RT | B | X | LB / LT | A | Start | Back |
 
 Everything can be changed in **Settings > Controls** (or `mk_recomp.ini`). Esc / Back+Start menu,
-F2 TEST switch, F3 reset, F4 filter, F5 integer scaling, F7 aspect, F11 fullscreen, F12 screenshot,
+F2 TEST switch, F3 reset, F5 integer scaling, F7 aspect, F11 fullscreen, F12 screenshot,
 - / + volume, 9 service credit. Launch option `--game mk|mk2|mk3|umk3` opens a game directly
 (e.g. from Steam). Everything is stored next to the program (portable: it can live on a USB stick).
+
+Filter switching shortcuts have been removed; thumbstick clicks no longer change the picture
+filter. The launcher also places the project credit at the bottom of its menu.
 
 ## Building
 
@@ -134,6 +143,10 @@ Windows with [MSYS2](https://www.msys2.org/) (MINGW64 shell,
 make -j BUILD=build/win CXX=g++ build/win/libcore.a
 make win WINCC=gcc WINCXX=g++ SDL2W=/mingw64     # -> dist/MKRecomp/MKRecomp.exe
 ```
+
+On macOS, `tools/macos/make_app.sh` packages the application as a `.app` bundle. The Xcode
+project and Makefile use the SDL2 and OpenGL rendering paths; Metal can be selected as the
+GPU presentation backend where supported.
 
 GitHub Actions (`.github/workflows/release.yml`) builds both on every push to `main` (Windows
 cross-compiled with MinGW-w64; Linux with a static SDL2 that loads PipeWire / PulseAudio / ALSA and

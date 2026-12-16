@@ -20,17 +20,22 @@ enum { ACT_UP, ACT_DOWN, ACT_LEFT, ACT_RIGHT, ACT_HP, ACT_BL, ACT_HK, ACT_LP, AC
 enum { PAD_NONE = -1, PAD_LT = 100, PAD_RT = 101 };
 // pad shortcuts
 enum { HKM_BACK_START, HKM_GUIDE, HKM_L3_R3, HKM_COUNT };
-enum { HKS_NONE, HKS_R3, HKS_L3, HKS_BACK_RB, HKS_BACK_LB, HKS_COUNT };
 
 struct config
 {
 	int scale = 3;
 	bool fullscreen = false;
-	int shader = 3;               // 0 sharp, 1 smooth, 2 scanlines, 3 CRT, 4 CRT curved
+	int shader = 0;               // fixed nearest-sampling presentation path
 	bool integer_scale = true;
+	int supersampling = 1;        // 4K minimum, or 2x/4x current output resolution
 	float scan_strength = 0.6f;
 	int aspect = 0;               // 0 = 4:3, 1 = 16:9, 2 = 16:10, 3 = fill window
 	bool use_opengl = true;
+#ifdef __APPLE__
+	bool use_metal = true;
+#else
+	bool use_metal = false;
+#endif
 	float volume = 0.8f;
 	int net_port = 7845;
 	int net_delay = 4;
@@ -41,7 +46,6 @@ struct config
 	SDL_Scancode keys[4][ACT_COUNT];
 	int pad[ACT_COUNT][2];        // two pad inputs per action, shared by every pad
 	int hk_menu = HKM_BACK_START;
-	int hk_shader = HKS_R3;
 	std::map<std::string, std::string> cheats;   // game id -> "id,id,..." of the cheats held on
 	config() { reset_keys(); reset_pad(); }
 	void reset_keys();
@@ -57,7 +61,7 @@ class app
 {
 public:
 	int run();
-	std::string m_start_game;            // --game <id>
+	std::string m_start_game = "umk3";   // game to open at startup (--game <id>, --launcher for the list)
 
 	// ---- menu.cpp
 	enum class screen { launcher, settings, net, about, game };
@@ -68,6 +72,10 @@ public:
 	void ui_capture_key(SDL_Scancode sc);
 	void ui_capture_pad(int p);
 	bool ui_editing() const { return m_edit_field != 0; }
+	void ui_mouse_move(int x, int y);
+	void ui_mouse_click(int x, int y);
+	void save_game_dips(int game_index);
+	void load_game_dips(int game_index);
 	void open_pause_menu();
 	void close_menu();
 
@@ -89,7 +97,6 @@ private:
 	std::string rc_path(const game_info &g, const char *ext) const;
 	void attach_recomp(const game_info &g);
 	void save_recomp_misses(const game_info &g);
-	void next_shader(int d);
 	void apply_fullscreen();
 	void set_language(int lang);
 	bool pad_input_down(SDL_GameController *c, int p) const;
@@ -119,9 +126,10 @@ private:
 	config m_cfg;
 	SDL_Window *m_win = nullptr;
 	SDL_Renderer *m_ren = nullptr;
-	SDL_Texture *m_tex = nullptr, *m_uitex = nullptr;
+	SDL_Texture *m_tex = nullptr, *m_uitex = nullptr, *m_suptex = nullptr;
 	gl_presenter m_gl;
 	int m_texw = 0, m_texh = 0, m_uiw = 0, m_uih = 0;
+	int m_supw = 0, m_suph = 0;
 	SDL_AudioDeviceID m_audio = 0;
 	std::vector<SDL_GameController *> m_pads;
 	std::unique_ptr<game_catalog> m_cat;
@@ -138,6 +146,8 @@ private:
 	std::vector<std::string> m_why;
 	std::map<std::string, void *> m_rc_libs;
 	std::vector<float> m_abuf;
+	std::vector<u32> m_cached_frame, m_upscale_scratch, m_upscaled_frame;
+	int m_cached_frame_w = 0, m_cached_frame_h = 0;
 	ui_canvas m_ui;
 	double m_next_frame = 0;              // seconds (SDL performance counter)
 
@@ -150,6 +160,7 @@ private:
 	std::string m_edit;
 	int m_stick_dir = -1;                 // menu navigation with the stick
 	u32 m_stick_next = 0;
+	int m_dip_game = 0;
 
 	// netplay
 	netplay m_net;

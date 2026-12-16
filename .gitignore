@@ -9,6 +9,8 @@ __pycache__/
 *.ppm
 dist/MKRecomp/*.exe
 dist/MKRecomp/MKRecomp
+dist/MKRecomp/MKRecomp.app/
+dist/MKRecomp/MKRecomp.dSYM/
 dist/MKRecomp/*.dll
 dist/MKRecomp/roms/*
 !dist/MKRecomp/roms/LEEME_README.txt

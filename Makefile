@@ -51,6 +51,33 @@ $(BUILD)/cattest: tools/headless/cattest.cpp src/app/games.cpp src/app/romload.c
 	$(CXX) $(CXXFLAGS) $(APP_INC) -Isrc $< src/app/games.cpp src/app/romload.cpp src/app/cheats.cpp $(BUILD)/miniz.o $(BUILD)/libcore.a -ldl -o $@
 .PHONY: win linux-app
 
+# ---------------- macOS (clang + Homebrew SDL2) ----------------
+# headless test: make mac-cattest
+MAC_BUILD ?= build/mac
+mac-cattest:
+	$(MAKE) BUILD=$(MAC_BUILD) $(MAC_BUILD)/cattest
+mac-mkrecomp:
+	$(MAKE) BUILD=$(MAC_BUILD) $(MAC_BUILD)/mkrecomp
+
+# application: make mac-app  -> dist/MKRecomp/MKRecomp (finds roms/, saves/, recomp/)
+# Xcode's external build environment may not include Homebrew in PATH.
+BREW ?= $(shell command -v brew 2>/dev/null || { test -x /opt/homebrew/bin/brew && echo /opt/homebrew/bin/brew; } || { test -x /usr/local/bin/brew && echo /usr/local/bin/brew; })
+SDL2MAC ?= $(shell if [ -n "$(BREW)" ]; then "$(BREW)" --prefix sdl2 2>/dev/null; fi)
+SDL3MAC ?= $(shell if [ -n "$(BREW)" ]; then "$(BREW)" --prefix sdl3 2>/dev/null; fi)
+MAC_OUT ?= dist/MKRecomp
+mac-app:
+	$(MAKE) BUILD=$(MAC_BUILD) SDL2MAC=$(SDL2MAC) MAC_OUT=$(MAC_OUT) $(MAC_OUT)/MKRecomp
+$(MAC_OUT)/MKRecomp: $(BUILD)/libcore.a $(BUILD)/miniz.o $(APP_SRC)
+	@mkdir -p $(MAC_OUT)
+	$(CXX) $(CXXFLAGS) $(APP_INC) -I$(SDL2MAC)/include/SDL2 $(filter %.cpp,$(APP_SRC)) \
+	  $(BUILD)/miniz.o $(BUILD)/libcore.a -L$(SDL2MAC)/lib -lSDL2 -Wl,-framework,Cocoa -o $@
+
+# double-clickable bundle: make mac-dist -> $(MAC_OUT)/MKRecomp.app (SDL2 copied inside;
+# roms/, recomp/, saves/ and mk_recomp.ini stay beside the bundle)
+mac-dist: mac-app
+	tools/macos/make_app.sh "$(MAC_OUT)" "$(SDL2MAC)" "$(SDL3MAC)"
+.PHONY: mac-cattest mac-mkrecomp mac-app mac-dist
+
 # ---------------- static recompiler (tools/recomp) ----------------
 $(BUILD)/mkrecomp: tools/recomp/mkrecomp.cpp src/app/games.cpp src/app/romload.cpp $(BUILD)/libcore.a $(BUILD)/miniz.o
 	$(CXX) $(CXXFLAGS) $(APP_INC) -Isrc $< src/app/games.cpp src/app/romload.cpp $(BUILD)/miniz.o $(BUILD)/libcore.a -o $@

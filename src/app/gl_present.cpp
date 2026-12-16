@@ -45,6 +45,9 @@ typedef void GLvoid;
 #define GL_BLEND 0x0BE2
 #define GL_ONE 1
 #define GL_ONE_MINUS_SRC_ALPHA 0x0303
+#define GL_FRAMEBUFFER 0x8D40
+#define GL_COLOR_ATTACHMENT0 0x8CE0
+#define GL_FRAMEBUFFER_COMPLETE 0x8CD5
 
 #define GLFUNCS \
 	F(void, glGenTextures, (GLsizei, GLuint *)) \
@@ -87,6 +90,43 @@ typedef void GLvoid;
 #define F(ret, name, args) typedef ret (APIENTRY *PFN_##name) args; static PFN_##name p_##name;
 GLFUNCS
 #undef F
+
+typedef void (APIENTRY *PFNGLGENFRAMEBUFFERSPROC)(GLsizei, GLuint *);
+typedef void (APIENTRY *PFNGLDELETEFRAMEBUFFERSPROC)(GLsizei, const GLuint *);
+typedef void (APIENTRY *PFNGLBINDFRAMEBUFFERPROC)(GLenum, GLuint);
+typedef void (APIENTRY *PFNGLFRAMEBUFFERTEXTURE2DPROC)(GLenum, GLenum, GLenum, GLuint, GLint);
+typedef GLenum (APIENTRY *PFNGLCHECKFRAMEBUFFERSTATUSPROC)(GLenum);
+static PFNGLGENFRAMEBUFFERSPROC p_glGenFramebuffers;
+static PFNGLDELETEFRAMEBUFFERSPROC p_glDeleteFramebuffers;
+static PFNGLBINDFRAMEBUFFERPROC p_glBindFramebuffer;
+static PFNGLFRAMEBUFFERTEXTURE2DPROC p_glFramebufferTexture2D;
+static PFNGLCHECKFRAMEBUFFERSTATUSPROC p_glCheckFramebufferStatus;
+
+static void load_framebuffer_functions()
+{
+	auto proc = [](const char *core, const char *ext) {
+		void *p = SDL_GL_GetProcAddress(core);
+		return p ? p : SDL_GL_GetProcAddress(ext);
+	};
+	p_glGenFramebuffers = reinterpret_cast<PFNGLGENFRAMEBUFFERSPROC>(proc("glGenFramebuffers", "glGenFramebuffersEXT"));
+	p_glDeleteFramebuffers = reinterpret_cast<PFNGLDELETEFRAMEBUFFERSPROC>(proc("glDeleteFramebuffers", "glDeleteFramebuffersEXT"));
+	p_glBindFramebuffer = reinterpret_cast<PFNGLBINDFRAMEBUFFERPROC>(proc("glBindFramebuffer", "glBindFramebufferEXT"));
+	p_glFramebufferTexture2D = reinterpret_cast<PFNGLFRAMEBUFFERTEXTURE2DPROC>(proc("glFramebufferTexture2D", "glFramebufferTexture2DEXT"));
+	p_glCheckFramebufferStatus = reinterpret_cast<PFNGLCHECKFRAMEBUFFERSTATUSPROC>(proc("glCheckFramebufferStatus", "glCheckFramebufferStatusEXT"));
+}
+
+void internal_render_size(int output_w, int output_h, int supersampling, int &render_w, int &render_h)
+{
+	output_w = std::max(output_w, 1);
+	output_h = std::max(output_h, 1);
+	float aspect = float(output_w) / output_h;
+	int base_w = aspect >= 1.0f ? 3840 : std::max(1, int(3840.0f * aspect + 0.5f));
+	int base_h = aspect >= 1.0f ? std::max(1, int(3840.0f / aspect + 0.5f)) : 3840;
+	int factor = supersampling <= 1 ? 1 : supersampling <= 2 ? 2 : 4;
+	float scale = std::max({ 1.0f, (float(output_w) * factor) / base_w, (float(output_h) * factor) / base_h });
+	render_w = std::max(1, int(base_w * scale + 0.5f));
+	render_h = std::max(1, int(base_h * scale + 0.5f));
+}
 
 static bool load_gl(std::string &err)
 {
@@ -144,6 +184,7 @@ bool gl_presenter::init(SDL_Window *win, std::string &err)
 	if (!m_ctx) { err = SDL_GetError(); return false; }
 	SDL_GL_MakeCurrent(win, m_ctx);
 	if (!load_gl(err)) { shutdown(); return false; }
+	load_framebuffer_functions();
 	SDL_GL_SetSwapInterval(0);      // the game paces itself (~54.7 Hz)
 
 	// desktop GL 2.1 takes GLSL 1.10; GLES/ANGLE contexts take GLSL ES 1.00
@@ -202,6 +243,11 @@ bool gl_presenter::init(SDL_Window *win, std::string &err)
 	}
 	p_glGenTextures(1, &m_tex);
 	p_glGenTextures(1, &m_uitex);
+	if (p_glGenFramebuffers && p_glBindFramebuffer && p_glFramebufferTexture2D && p_glCheckFramebufferStatus)
+	{
+		p_glGenFramebuffers(1, &m_framebuffer);
+		p_glGenTextures(1, &m_render_tex);
+	}
 	m_ok = true;
 	return true;
 }
@@ -214,24 +260,52 @@ void gl_presenter::shutdown()
 		if (m_ui_prog && p_glDeleteProgram) p_glDeleteProgram(m_ui_prog);
 		if (m_tex && p_glDeleteTextures) p_glDeleteTextures(1, &m_tex);
 		if (m_uitex && p_glDeleteTextures) p_glDeleteTextures(1, &m_uitex);
+		if (m_render_tex && p_glDeleteTextures) p_glDeleteTextures(1, &m_render_tex);
+		if (m_framebuffer && p_glDeleteFramebuffers) p_glDeleteFramebuffers(1, &m_framebuffer);
 		SDL_GL_DeleteContext(m_ctx);
 	}
 	m_ctx = nullptr;
 	m_nprog = 0;
-	m_tex = m_uitex = m_ui_prog = 0;
+	m_tex = m_uitex = m_ui_prog = m_render_tex = m_framebuffer = 0;
 	m_tw = m_th = m_uw = m_uh = 0;
+	m_render_w = m_render_h = 0;
 	m_ok = false;
 }
 
 static const float kQuad[] = { -1, -1, 0, 1, 1, -1, 1, 1, -1, 1, 0, 0, 1, 1, 1, 0 };
 
-void gl_presenter::present(const uint32_t *px, int w, int h, int shader, bool integer, float scan_strength, float aspect,
+bool gl_presenter::present(const uint32_t *px, int w, int h, int shader, bool integer, float scan_strength, float aspect, int supersampling,
                            const uint32_t *ui, int uw, int uh)
 {
-	if (!m_ok) return;
+	if (!m_ok) return false;
 	int ww, wh;
 	SDL_GL_GetDrawableSize(m_win, &ww, &wh);
-	p_glViewport(0, 0, ww, wh);
+	int rw = ww, rh = wh;
+	internal_render_size(ww, wh, supersampling, rw, rh);
+	bool offscreen = m_framebuffer && m_render_tex;
+	if (offscreen)
+	{
+		p_glBindFramebuffer(GL_FRAMEBUFFER, m_framebuffer);
+		p_glBindTexture(GL_TEXTURE_2D, m_render_tex);
+		if (rw != m_render_w || rh != m_render_h)
+		{
+			p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+			p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+			p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+			p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+			p_glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, rw, rh, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+			p_glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_render_tex, 0);
+			m_render_w = rw; m_render_h = rh;
+		}
+		offscreen = p_glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+	}
+	if (!offscreen && (rw != ww || rh != wh))
+	{
+		if (p_glBindFramebuffer) p_glBindFramebuffer(GL_FRAMEBUFFER, 0);
+		return false;
+	}
+	if (!offscreen) { rw = ww; rh = wh; if (p_glBindFramebuffer) p_glBindFramebuffer(GL_FRAMEBUFFER, 0); }
+	p_glViewport(0, 0, rw, rh);
 	p_glClearColor(0, 0, 0, 1);
 	p_glClear(GL_COLOR_BUFFER_BIT);
 	p_glDisable(GL_BLEND);
@@ -275,8 +349,8 @@ void gl_presenter::present(const uint32_t *px, int w, int h, int shader, bool in
 		to_rgba(px, size_t(w) * h, true);
 		upload(m_tex, m_tw, m_th, w, h);
 		int x, y, dw, dh;
-		output_rect(ww, wh, w, h, integer, aspect, x, y, dw, dh);
-		p_glViewport(x, wh - y - dh, dw, dh);
+		output_rect(rw, rh, w, h, integer, aspect, x, y, dw, dh);
+		p_glViewport(x, rh - y - dh, dw, dh);
 		GLuint p = m_prog[shader];
 		p_glUseProgram(p);
 		p_glUniform1i(p_glGetUniformLocation(p, "u_tex"), 0);
@@ -290,7 +364,7 @@ void gl_presenter::present(const uint32_t *px, int w, int h, int shader, bool in
 	{
 		to_rgba(ui, size_t(uw) * uh, false);
 		upload(m_uitex, m_uw, m_uh, uw, uh);
-		p_glViewport(0, 0, ww, wh);
+		p_glViewport(0, 0, rw, rh);
 		p_glEnable(GL_BLEND);
 		p_glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 		p_glUseProgram(m_ui_prog);
@@ -298,5 +372,21 @@ void gl_presenter::present(const uint32_t *px, int w, int h, int shader, bool in
 		quad();
 		p_glDisable(GL_BLEND);
 	}
+	if (offscreen)
+	{
+		p_glBindFramebuffer(GL_FRAMEBUFFER, 0);
+		p_glViewport(0, 0, ww, wh);
+		p_glClearColor(0, 0, 0, 1);
+		p_glClear(GL_COLOR_BUFFER_BIT);
+		p_glDisable(GL_BLEND);
+		p_glActiveTexture(GL_TEXTURE0);
+		p_glBindTexture(GL_TEXTURE_2D, m_render_tex);
+		p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		p_glUseProgram(m_ui_prog);
+		p_glUniform1i(p_glGetUniformLocation(m_ui_prog, "u_tex"), 0);
+		quad();
+	}
 	SDL_GL_SwapWindow(m_win);
+	return true;
 }
